@@ -1,6 +1,6 @@
 # TradePilot AI — local development infrastructure
-# Brings up Postgres, Redis, and ChromaDB. Backend + frontend run on host
-# during development (see README Quick Start).
+# Brings up Postgres, Redis, ChromaDB, and an optional backend container.
+# The frontend still runs on the host during development (see README Quick Start).
 services:
   postgres:
     image: postgres:16-alpine
@@ -36,7 +36,7 @@ services:
       retries: 5
 
   chromadb:
-    image: chromadb/chroma:latest
+    image: chromadb/chroma:0.5.23
     container_name: tradepilot-chromadb
     restart: unless-stopped
     environment:
@@ -48,12 +48,36 @@ services:
     volumes:
       - chromadb_data:/chroma/chroma
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://localhost:8000/api/v1/heartbeat || exit 1"]
+      # Chroma image has no curl/wget; use its Python to hit the heartbeat endpoint.
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/api/v1/heartbeat', timeout=5).status==200 else 1)"]
       interval: 10s
       timeout: 5s
       retries: 5
+
+  backend:
+    build: ./backend
+    container_name: tradepilot-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      chromadb:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-tradepilot}:${POSTGRES_PASSWORD:-changeme}@postgres:5432/${POSTGRES_DB:-tradepilot}
+      REDIS_URL: redis://redis:6379/0
+      CHROMA_URL: http://chromadb:8000
+    ports:
+      - "8080:8080"
+    volumes:
+      - backend_venv:/app/.venv
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8080 --reload
 
 volumes:
   postgres_data:
   redis_data:
   chromadb_data:
+  backend_venv:
