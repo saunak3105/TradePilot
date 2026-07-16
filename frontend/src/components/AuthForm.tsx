@@ -33,7 +33,13 @@ export default function AuthForm({ mode }: { mode: "login" | "register" }) {
         router.push("/dashboard");
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.detail : "Something went wrong. Try again.");
+      if (err instanceof ApiError) {
+        setError(err.detail);
+      } else if (err instanceof TypeError && err.message.includes("fetch")) {
+        setError(`Cannot reach the server at ${window.location.protocol}//${window.location.hostname}:8080. Is the backend running?`);
+      } else {
+        setError(`Unexpected error: ${err instanceof Error ? err.message : String(err)}`);
+      }
     } finally {
       setBusy(false);
       submitting.current = false;

@@ -8,7 +8,11 @@
  * - on 401 we attempt one silent refresh, then retry the request once.
  */
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080";
+const API_URL =
+  process.env.NEXT_PUBLIC_API_URL ??
+  (typeof window !== "undefined"
+    ? `${window.location.protocol}//${window.location.hostname}:8080`
+    : "http://localhost:8080");
 const REFRESH_KEY = "tp_refresh_token";
 
 let accessToken: string | null = null;
@@ -144,4 +148,87 @@ export const api = {
     if (!accessToken) await tryRefresh();
     return request<User>("/api/v1/users/me");
   },
+
+  // ---- Stock Analysis API ----
+
+  async analyze(
+    ticker: string,
+    types?: string[]
+  ): Promise<{ results: AnalysisResult[]; usage: UsageInfo }> {
+    return request("/api/v1/stock/analyze", {
+      method: "POST",
+      body: JSON.stringify({
+        ticker,
+        analysis_types: types ?? undefined,
+      }),
+    });
+  },
+
+  async getAnalysis(ticker: string): Promise<AnalysisResult[]> {
+    return request(`/api/v1/stock/analysis/${encodeURIComponent(ticker)}`);
+  },
+
+  async getNews(ticker: string): Promise<NewsArticle[]> {
+    return request(`/api/v1/stock/news/${encodeURIComponent(ticker)}`);
+  },
+
+  async getQuote(ticker: string): Promise<MarketQuote> {
+    return request(`/api/v1/stock/market/${encodeURIComponent(ticker)}`);
+  },
+
+  async searchTickers(q: string): Promise<TickerSearchResult[]> {
+    return request(`/api/v1/stock/search?q=${encodeURIComponent(q)}`);
+  },
+
+  async getUsage(): Promise<UsageInfo> {
+    return request("/api/v1/stock/usage");
+  },
 };
+
+// ---- Stock Analysis Types ----
+
+export interface AnalysisResult {
+  ticker: string;
+  analysis_type: string;
+  payload: Record<string, unknown>;
+  cached: boolean;
+  created_at: string;
+}
+
+export interface UsageInfo {
+  used: number;
+  limit: number;
+  remaining: number;
+  tier: string;
+}
+
+export interface MarketQuote {
+  ticker: string;
+  name: string | null;
+  price: number | null;
+  change: number | null;
+  change_percent: number | null;
+  volume: number | null;
+  market_cap: number | null;
+  pe_ratio: number | null;
+  currency: string;
+  exchange: string;
+}
+
+export interface TickerSearchResult {
+  ticker: string;
+  name: string;
+  exchange: string;
+  type: string;
+}
+
+export interface NewsArticle {
+  id: string;
+  ticker: string | null;
+  title: string;
+  url: string;
+  source: string | null;
+  published_at: string | null;
+  summary: string | null;
+  sentiment: string | null;
+}

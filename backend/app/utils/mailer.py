@@ -12,7 +12,7 @@ logger = structlog.get_logger()
 def _config() -> ConnectionConfig:
     return ConnectionConfig(
         MAIL_USERNAME=settings.mail_username,
-        MAIL_PASSWORD=settings.mail_password,
+        MAIL_PASSWORD=settings.mail_password,  # type: ignore[arg-type]
         MAIL_FROM=settings.mail_from,
         MAIL_SERVER=settings.mail_server,
         MAIL_PORT=settings.mail_port,
@@ -28,7 +28,9 @@ async def send_email(to: str, subject: str, body: str) -> None:
         # Dev mode: surface the token/link in logs instead of sending.
         logger.info("email_suppressed", to=to, subject=subject, body=body)
         return
-    message = MessageSchema(subject=subject, recipients=[to], body=body, subtype=MessageType.plain)
+    message = MessageSchema(
+        subject=subject, recipients=[to], body=body, subtype=MessageType.plain  # type: ignore[list-item]
+    )
     await FastMail(_config()).send_message(message)
 
 

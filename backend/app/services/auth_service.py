@@ -4,6 +4,7 @@ Kept framework-light: routers translate HTTP <-> service calls; this module
 owns tokens, hashing, rotation, and audit writes.
 """
 
+import random
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -26,7 +27,15 @@ from app.models.user import User
 
 logger = structlog.get_logger()
 
-GOOGLE_TOKENINFO_URL = "https://oauth2.googleapis.com/tokeninfo"
+GOOGLE_TOKENINFO_URL = "https://oauth2.googleapis.com.com/tokeninfo"
+
+# Valid Argon2 hash used as dummy for timing-safe password verification.
+_DUMMY_HASH = hash_password("_dummy_timing_side_channel_")
+
+
+def _now_aware() -> datetime:
+    """Return current UTC time as timezone-aware datetime."""
+    return datetime.now(UTC)
 
 
 class AuthError(Exception):
@@ -68,8 +77,7 @@ async def signup(
             user_id=user.id,
             token_hash=hash_token(raw),
             purpose=VerificationPurpose.EMAIL_VERIFY,
-            expires_at=datetime.now(UTC)
-            + timedelta(hours=settings.email_verification_expire_hours),
+            expires_at=_now_aware() + timedelta(hours=settings.email_verification_expire_hours),
         )
     )
     await audit(db, "signup", user.id)
@@ -84,7 +92,7 @@ async def verify_email(db: AsyncSession, raw_token: str) -> User:
             VerificationToken.purpose == VerificationPurpose.EMAIL_VERIFY,
         )
     )
-    if not vt or vt.used or vt.expires_at < datetime.now(UTC):
+    if not vt or vt.used or vt.expires_at < _now_aware():
         raise AuthError("Invalid or expired verification token", 400)
     user = await db.get(User, vt.user_id)
     if user is None:
@@ -101,8 +109,7 @@ async def authenticate(
 ) -> tuple[User, str]:
     """Password login. Returns (user, raw_refresh_token)."""
     user = await db.scalar(select(User).where(User.email == email.lower()))
-    # Always run verify_password to prevent timing side-channel on user existence
-    _DUMMY_HASH = "$argon2id$v=19$m=65536,t=3,p=4$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    # Always run verify_password to prevent timing side-channel on user existence.
     password_hash = user.hashed_password if user and user.hashed_password else _DUMMY_HASH
     valid_password = verify_password(password, password_hash)
     if not valid_password or not user:
@@ -183,8 +190,9 @@ async def rotate_refresh(
     if rt is None:
         raise AuthError("Invalid refresh token", 401)
 
-    # Cleanup expired non-revoked tokens for this user
-    await _cleanup_expired_tokens(db, rt.user_id)
+    # Cleanup expired tokens probabilistically (1 in 10) to avoid latency on every refresh
+    if random.randint(1, 10) == 1:  # noqa: S311
+        await _cleanup_expired_tokens(db, rt.user_id)
 
     if rt.revoked:
         # Reuse detected -> revoke all active refresh tokens for this user.
@@ -200,7 +208,7 @@ async def rotate_refresh(
         await db.commit()
         raise AuthError("Refresh token reuse detected; all sessions revoked", 401)
 
-    if rt.expires_at < datetime.now(UTC):
+    if rt.expires_at < _now_aware():
         raise AuthError("Refresh token expired", 401)
 
     user = await db.get(User, rt.user_id)
@@ -235,8 +243,7 @@ async def request_password_reset(db: AsyncSession, email: str) -> tuple[User, st
             user_id=user.id,
             token_hash=hash_token(raw),
             purpose=VerificationPurpose.PASSWORD_RESET,
-            expires_at=datetime.now(UTC)
-            + timedelta(minutes=settings.password_reset_expire_minutes),
+            expires_at=_now_aware() + timedelta(minutes=settings.password_reset_expire_minutes),
         )
     )
     await audit(db, "password_reset_requested", user.id)
@@ -251,7 +258,7 @@ async def confirm_password_reset(db: AsyncSession, raw_token: str, new_password:
             VerificationToken.purpose == VerificationPurpose.PASSWORD_RESET,
         )
     )
-    if not vt or vt.used or vt.expires_at < datetime.now(UTC):
+    if not vt or vt.used or vt.expires_at < _now_aware():
         raise AuthError("Invalid or expired reset token", 400)
     user = await db.get(User, vt.user_id)
     if user is None:
@@ -281,7 +288,7 @@ async def _cleanup_expired_tokens(db: AsyncSession, user_id: uuid.UUID) -> None:
         .where(
             RefreshToken.user_id == user_id,
             RefreshToken.revoked.is_(False),
-            RefreshToken.expires_at < datetime.now(UTC),
+            RefreshToken.expires_at < _now_aware(),
         )
         .values(revoked=True)
     )

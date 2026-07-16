@@ -1,13 +1,16 @@
 """Application settings, fully env-driven via pydantic-settings."""
 
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+_ENV_FILE = Path(__file__).resolve().parent.parent.parent / ".env"
+
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file="../.env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=str(_ENV_FILE), extra="ignore")
 
     # App
     app_name: str = "TradePilot AI"
@@ -55,6 +58,26 @@ class Settings(BaseSettings):
     # Token lifetimes for email flows
     email_verification_expire_hours: int = 24
     password_reset_expire_minutes: int = 30  # SRS FR-AUTH-4
+
+    # Market data
+    market_data_provider: str = "yfinance"
+    eod_api_key: str = ""
+
+    # LLM (LiteLLM)
+    litellm_primary_model: str = "deepseek/deepseek-chat"
+    litellm_fallback_model: str = ""
+    llm_timeout_seconds: int = 30
+
+    # Tier analysis limits (per day, -1 = unlimited)
+    tier_analysis_limit_free: int = 5
+    tier_analysis_limit_pro: int = 50
+    tier_analysis_limit_premium: int = -1
+
+    # Cache TTLs (seconds)
+    cache_ttl_fundamental: int = 14400  # 4h
+    cache_ttl_technical: int = 3600  # 1h
+    cache_ttl_sentiment: int = 1800  # 30min
+    cache_ttl_news: int = 900  # 15min
 
 
 def _validate_settings(s: Settings) -> Settings:
